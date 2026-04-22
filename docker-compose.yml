@@ -10,6 +10,13 @@ services:
       - postgis_data:/var/lib/postgresql/data
     restart: unless-stopped
 
+  redis:
+    image: redis:7-alpine
+    container_name: redis
+    ports:
+      - "6379:6379"
+    restart: unless-stopped
+
   backend:
     build:
       context: ./backend
@@ -23,17 +30,33 @@ services:
       - .env
     depends_on:
       - postgis
+      - redis
 
   frontend:
     build:
       context: ./frontend
     container_name: frontend
+    profiles: ["dev"]
     command: npm run dev
     env_file:
       - .env
     volumes:
       - ./frontend:/app
-      - /app/node_modules
+      - frontend_node_modules:/app/node_modules
+    ports:
+      - "3100:3000"
+    depends_on:
+      - backend
+
+  frontend-prod:
+    build:
+      context: ./frontend
+    container_name: frontend-prod
+    profiles: ["production"]
+    env_file:
+      - .env
+    volumes:
+      - frontend_node_modules:/app/node_modules
     ports:
       - "3100:3000"
     depends_on:
@@ -41,3 +64,4 @@ services:
 
 volumes:
   postgis_data:
+  frontend_node_modules:

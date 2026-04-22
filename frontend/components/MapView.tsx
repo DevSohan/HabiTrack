@@ -1,86 +1,96 @@
 "use client";
 
-import { MapContainer, TileLayer, Marker, Popup, useMap } from "react-leaflet";
-import "leaflet/dist/leaflet.css";
 import { useEffect } from "react";
-import { useFeatures } from "@/hooks/useFeatures";
-import { Address, FeatureResponse } from "@/types";
-import { getIconByFeature } from "@/lib/getIconByFeature";
-import { LatLngTuple } from "leaflet";
-import { computeBounds } from "@/lib/computeBounds";
-import { Polygon as LPolygon } from "react-leaflet";
+import { Spinner } from "baseui/spinner";
+import { LatLngTuple, latLngBounds, PathOptions } from "leaflet";
 import type { Geometry, Position } from "geojson";
-import { isPoint, isPolygon, isMultiPolygon } from "@/lib/geojsonGuards";
+import { MapContainer, Marker, Polygon as LPolygon, Popup, TileLayer, useMap } from "react-leaflet";
+import "leaflet/dist/leaflet.css";
+import { FEATURE_COLORS } from "@/lib/featureColors";
+import { computeBounds } from "@/lib/computeBounds";
 import { getFeatureLabel } from "@/lib/getFeatureLabel";
+import { getIconByFeature } from "@/lib/getIconByFeature";
 import { getPathOptionsByKlasse } from "@/lib/getPathOptionsByKlasse";
+import { isMultiPolygon, isPoint, isPolygon } from "@/lib/geojsonGuards";
+import { FeatureResponse, FeatureResult, FeatureType } from "@/types";
 
-function FitMapToData({ data }: { data: FeatureResponse | undefined }) {
+function FitMapToResponses({ responses }: { responses: FeatureResponse[] }) {
   const map = useMap();
 
   useEffect(() => {
-    if (!data) return;
+    if (responses.length === 0) return;
 
-    const b = computeBounds(data);
-    if (b.isValid()) {
-      map.flyToBounds(b, { padding: [50, 50], maxZoom: 16 });
-    } else {
-      map.setView([data.lat, data.long], 13);
+    const mergedBounds = latLngBounds([]);
+    for (const response of responses) {
+      const bounds = computeBounds(response);
+      if (bounds.isValid()) {
+        mergedBounds.extend(bounds);
+      }
     }
-  }, [data, map]);
+
+    if (mergedBounds.isValid()) {
+      map.flyToBounds(mergedBounds, { padding: [50, 50], maxZoom: 16 });
+      return;
+    }
+
+    const first = responses[0];
+    map.setView([first.lat, first.long], 13);
+  }, [responses, map]);
 
   return null;
 }
 
+function getPolygonPathOptions(result: FeatureResult, feature: FeatureType): PathOptions {
+  if (feature === "noise_levels") {
+    return {
+      ...getPathOptionsByKlasse(result),
+      fillOpacity: 0.35,
+    };
+  }
+
+  const color = FEATURE_COLORS[feature];
+  return {
+    color,
+    fillColor: color,
+    fillOpacity: 0.25,
+    weight: 2,
+  };
+}
+
 export default function MapView({
-  featureType,
-  address,
+  responses,
   fallbackCenter,
+  isLoading,
 }: {
-  featureType: FeatureResponse["feature"] | "green_spaces" | "stations";
-  address: Address;
+  responses: FeatureResponse[];
   fallbackCenter: { lat: number; long: number };
+  isLoading: boolean;
 }) {
-  const { data, isLoading, isError } = useFeatures(
-    featureType as string,
-    address,
-    1000
-  );
-
-  const centerLat = data?.lat ?? fallbackCenter.lat;
-  const centerLong = data?.long ?? fallbackCenter.long;
-
-  const mapKey = `${featureType}-${address.street}-${address.house_number}-${address.zip_code}`;
+  const primaryResponse = responses[0];
+  const centerLat = primaryResponse?.lat ?? fallbackCenter.lat;
+  const centerLong = primaryResponse?.long ?? fallbackCenter.long;
   const toLatLng = ([lng, lat]: Position): LatLngTuple => [lat, lng];
 
-  console.log(data);
-
   return (
-    <div className="h-[100vh] w-full z-0">
-      <MapContainer
-        key={mapKey}
-        center={[centerLat, centerLong]}
-        zoom={13}
-        className="w-full h-full"
-      >
+    <div className="relative h-[calc(100vh-73px)] w-full overflow-hidden">
+      <MapContainer center={[centerLat, centerLong]} zoom={13} className="h-full w-full">
         <TileLayer
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
           attribution="&copy; OpenStreetMap contributors"
         />
 
-        <FitMapToData data={data} />
+        <FitMapToResponses responses={responses} />
 
-        {data && (
-          <Marker
-            position={[data.lat, data.long]}
-            icon={getIconByFeature("home")}
-          >
+        {primaryResponse && (
+          <Marker position={[primaryResponse.lat, primaryResponse.long]} icon={getIconByFeature("home")}>
             <Popup>
               <div>
                 <div>
                   <strong>Address</strong>
                 </div>
                 <div>
-                  {data.street} {data.house_number}, {data.zip_code} {data.city}
+                  {primaryResponse.street} {primaryResponse.house_number}, {primaryResponse.zip_code}{" "}
+                  {primaryResponse.city}
                 </div>
               </div>
             </Popup>
@@ -88,64 +98,74 @@ export default function MapView({
         )}
 
         {!isLoading &&
-          !isError &&
-          data?.results?.flatMap((r, i) => {
-            const g = r.geometry as Geometry | undefined;
-            if (!g) return [];
+          responses.flatMap((response) =>
+            response.results.flatMap((group) =>
+              group.results.flatMap((result, index) => {
+                const geometry = result.geometry as Geometry | undefined;
+                if (!geometry) return [];
 
-            if (isPoint(g)) {
-              const [lng, lat] = g.coordinates;
-              return (
-                <Marker
-                  key={`marker-${i}`}
-                  position={[lat, lng]}
-                  icon={getIconByFeature(featureType, {
-                    // @ts-ignore: Unreachable code error
-                    lines: r.lineshortcat,
-                  })}
-                >
-                  <Popup>
-                    <strong>{getFeatureLabel(r)}</strong>
-                  </Popup>
-                </Marker>
-              );
-            }
+                if (isPoint(geometry)) {
+                  const [lng, lat] = geometry.coordinates;
+                  return (
+                    <Marker
+                      key={`${group.feature}-marker-${index}`}
+                      position={[lat, lng]}
+                      icon={getIconByFeature(group.feature, {
+                        lines: "lineshortcat" in result ? result.lineshortcat : undefined,
+                      })}
+                    >
+                      <Popup>
+                        <strong>{getFeatureLabel(result)}</strong>
+                      </Popup>
+                    </Marker>
+                  );
+                }
 
-            if (isPolygon(g)) {
-              const rings = g.coordinates.map((ring) => ring.map(toLatLng)); // LatLngTuple[][]
-              return (
-                <LPolygon
-                  key={`polygon-${i}`}
-                  pathOptions={getPathOptionsByKlasse(r)}
-                  positions={rings}
-                >
-                  <Popup>
-                    <strong>{getFeatureLabel(r)}</strong>
-                  </Popup>
-                </LPolygon>
-              );
-            }
+                if (isPolygon(geometry)) {
+                  const rings = geometry.coordinates.map((ring) => ring.map(toLatLng));
+                  return (
+                    <LPolygon
+                      key={`${group.feature}-polygon-${index}`}
+                      pathOptions={getPolygonPathOptions(result, group.feature as FeatureType)}
+                      positions={rings}
+                    >
+                      <Popup>
+                        <strong>{getFeatureLabel(result)}</strong>
+                      </Popup>
+                    </LPolygon>
+                  );
+                }
 
-            if (isMultiPolygon(g)) {
-              return g.coordinates.map((poly, pi) => {
-                const rings = poly.map((ring) => ring.map(toLatLng)); // LatLngTuple[][]
-                return (
-                  <LPolygon
-                    key={`multipolygon-${i}-${pi}`}
-                    pathOptions={{ color: "green" }}
-                    positions={rings}
-                  >
-                    <Popup>
-                      <strong>{getFeatureLabel(r)}</strong>
-                    </Popup>
-                  </LPolygon>
-                );
-              });
-            }
+                if (isMultiPolygon(geometry)) {
+                  return geometry.coordinates.map((polygon, polygonIndex) => {
+                    const rings = polygon.map((ring) => ring.map(toLatLng));
+                    return (
+                      <LPolygon
+                        key={`${group.feature}-multipolygon-${index}-${polygonIndex}`}
+                        pathOptions={getPolygonPathOptions(result, group.feature as FeatureType)}
+                        positions={rings}
+                      >
+                        <Popup>
+                          <strong>{getFeatureLabel(result)}</strong>
+                        </Popup>
+                      </LPolygon>
+                    );
+                  });
+                }
 
-            return [];
-          })}
+                return [];
+              }),
+            ),
+          )}
       </MapContainer>
+      {isLoading && (
+        <div className="pointer-events-none absolute inset-0 z-[450] flex items-center justify-center bg-white/35 backdrop-blur-[1px]">
+          <div className="flex items-center gap-3 rounded-full border border-black/10 bg-white/90 px-4 py-2 text-sm font-medium text-slate-700 shadow-sm">
+            <Spinner $size={20} />
+            <span>Loading layers...</span>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

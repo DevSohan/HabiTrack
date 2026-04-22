@@ -1,8 +1,8 @@
 'use client';
 
-import { useQuery } from '@tanstack/react-query';
+import { useQueries, useQuery } from '@tanstack/react-query';
 import { fetchFeatures } from '@/lib/fetchFeatures';
-import { Address, FeatureResponse } from '@/types';
+import { Address, FeatureResponse, FeatureType } from '@/types';
 
 export const useFeatures = (featureType: string, address: Address, radius: number) => {
   return useQuery<FeatureResponse>({
@@ -12,3 +12,17 @@ export const useFeatures = (featureType: string, address: Address, radius: numbe
     refetchOnWindowFocus: false,
   });
 };
+
+export const useMultiFeatures = (
+  features: FeatureType[],
+  address: Address,
+  radius: number,
+) =>
+  useQueries({
+    queries: features.map((feature) => ({
+      queryKey: ['features', feature, address, radius],
+      queryFn: () => fetchFeatures(feature, address, radius),
+      staleTime: 60_000,
+      refetchOnWindowFocus: false,
+    })),
+  });

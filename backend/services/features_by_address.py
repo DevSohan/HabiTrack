@@ -2,7 +2,7 @@ from typing import Optional, List, Literal
 
 from utils.geocode_address import geocode_address
 
-from services.query_helpers import  make_nearby_query, query_nearby
+from services.query_helpers import make_nearby_query, query_nearby_async
 from models.get_feature_dto import EducationalInstituteDTO, FeatureQuery, FeatureResultResponseList, FloodRiskZoneDTO, ShopsDTO, SportsActivitiesDTO, StationDTO, GreenSpaceDTO, HospitalDTO, KindergartenDTO, NoiseDTO, RestaurantDTO, FeatureResultResponse
 
 async def query_features_by_address_async(
@@ -47,7 +47,7 @@ async def query_features_by_address_async(
             column_map[feature_name],
             search_radius
         )
-        rows = query_nearby(sql, point_wkt)
+        rows = await query_nearby_async(sql, point_wkt)
 
         # ---- row → DTO mapping ----
         if feature_name == "green_spaces_dissolved":

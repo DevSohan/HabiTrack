@@ -1,19 +1,13 @@
-import os
 import psycopg2
+from config import DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASSWORD
+
 
 def get_connection():
-    host = os.getenv("POSTGRES_HOST", "localhost")
-    #port = int(os.getenv("POSTGRES_PORT", "5432"))
-    port = "55432"
-    db   = os.getenv("POSTGRES_DB", "gisdb")
-    user = os.getenv("POSTGRES_USER", "gisuser")
-    pwd  = os.getenv("POSTGRES_PASSWORD", "gispass")
-
     return psycopg2.connect(
-        host=host,
-        port=port,
-        dbname=db,
-        user=user,
-        password=pwd,
+        host=DB_HOST,
+        port=DB_PORT,
+        dbname=DB_NAME,
+        user=DB_USER,
+        password=DB_PASSWORD,
         connect_timeout=5,
     )

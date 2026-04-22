@@ -1,25 +1,19 @@
-# backend/api/routers/property_recommendation.py
-
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
-from typing import Optional
+
+from models.recommendation_dto import RecommendationRequest, RecommendationResponse
+from services.property_recommendation import recommend_property
 
 router = APIRouter(prefix="/property", tags=["property"])
 
-class PropertyRecommendationRequest(BaseModel):
-    street: str
-    house_number: str
-    zip_code: str
-    city: str
-    # add your criteria fields here (budget, rooms, etc.)
 
-class PropertyRecommendationResponse(BaseModel):
-    # define what you return
-    recommendation: str
+@router.post("/recommendation", response_model=RecommendationResponse)
+async def property_recommendation(payload: RecommendationRequest):
+    try:
+        result = await recommend_property(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-@router.post("/recommendation", response_model=PropertyRecommendationResponse)
-async def property_recommendation(payload: PropertyRecommendationRequest):
-    # call your service here
-    # result = await recommend_property_async(payload)
-    # if not result: raise HTTPException(...)
-    return PropertyRecommendationResponse(recommendation="TODO")
+    if not result:
+        raise HTTPException(status_code=404, detail="Address could not be geocoded.")
+
+    return result

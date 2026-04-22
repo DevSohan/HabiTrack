@@ -2,13 +2,15 @@
 import { Address, FeatureResponse } from '@/types';
 
 export async function fetchFeatures(featureType: string, address: Address, radius: number): Promise<FeatureResponse> {
+  const featuresParam = JSON.stringify([
+    { name: featureType, search_radius: radius },
+  ]);
   const params = new URLSearchParams({
     street: address.street,
     house_number: address.house_number,
     zip_code: address.zip_code,
     city: address.city,
-    search_feature: featureType,
-    search_radius: String(radius),
+    features: featuresParam,
   });
 
   // Same-origin call -> Next.js will proxy to backend

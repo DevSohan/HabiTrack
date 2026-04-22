@@ -15,7 +15,7 @@ Table in postgres:
 - flood_risk_zones ✅
 - properties
 - shops ✅
-- sports_activities
+- sports_activities ✅
 """
 
 class GreenSpaceDTO(BaseModel):
@@ -44,13 +44,6 @@ class StationDTO(BaseModel):
     lines: str
     lineshortcat: str
     geometry: Dict
-
-class RestaurantDTO(BaseModel):
-    name: Optional[str]
-    amenity: Optional[str]
-    cuisine: Optional[str]
-    geometry: Dict
-
 
 class RestaurantDTO(BaseModel):
     name: Optional[str]
@@ -102,5 +95,4 @@ class FeatureResultResponse(BaseModel):
     lat: float
     long: float
     results: List[FeatureResultResponseList]
-
 
