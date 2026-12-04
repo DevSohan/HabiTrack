@@ -1,0 +1,47 @@
+name: Start and restore PostGIS
+description: Restore the LFS backup into an isolated PostGIS container
+runs:
+  using: composite
+  steps:
+    - name: Validate database configuration
+      shell: bash
+      run: |
+        for name in POSTGRES_DB POSTGRES_USER POSTGRES_PASSWORD; do
+          if [ -z "${!name}" ]; then
+            echo "Missing production environment secret: $name"
+            exit 1
+          fi
+        done
+        if [[ "$POSTGRES_DB" == postgres || "$POSTGRES_DB" == template0 || "$POSTGRES_DB" == template1 || "$POSTGRES_DB" == -* ]]; then
+          echo 'POSTGRES_DB must be a non-system database name.'
+          exit 1
+        fi
+    - name: Start PostGIS and Redis
+      shell: bash
+      run: |
+        docker network create devsohan
+        docker run -d --name postgis --network devsohan \
+          -e POSTGRES_USER -e POSTGRES_PASSWORD -e POSTGRES_DB postgis/postgis:16-3.4
+        docker run -d --name redis --network devsohan redis:7-alpine
+        for attempt in {1..60}; do
+          if docker exec postgis sh -c 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"'; then exit 0; fi
+          sleep 2
+        done
+        docker logs postgis
+        exit 1
+    - name: Restore database backup
+      shell: bash
+      run: |
+        test -f backups/latest.dump
+        docker exec postgis sh -c 'dropdb -U "$POSTGRES_USER" -- "$POSTGRES_DB"'
+        docker exec postgis sh -c 'createdb -U "$POSTGRES_USER" -T template0 -- "$POSTGRES_DB"'
+        docker cp backups/latest.dump postgis:/tmp/latest.dump
+        docker exec postgis sh -c 'pg_restore --verbose -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --no-acl --exit-on-error /tmp/latest.dump'
+    - name: Show database diagnostics on failure
+      if: failure()
+      shell: bash
+      run: |
+        docker inspect postgis --format 'Status={{.State.Status}} ExitCode={{.State.ExitCode}} OOMKilled={{.State.OOMKilled}}' || true
+        docker logs --tail 100 postgis 2>&1 || true
+        free -h || true
+        df -h || true

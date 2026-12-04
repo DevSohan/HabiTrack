@@ -9,7 +9,44 @@ permissions:
   contents: read
 
 jobs:
-  application:
+  database:
+    name: Database restore
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      POSTGRES_DB: ${{ secrets.POSTGRES_DB }}
+      POSTGRES_USER: ${{ secrets.POSTGRES_USER }}
+      POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - uses: ./.github/actions/restore-db
+      - name: Verify PostGIS
+        run: docker exec postgis sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT PostGIS_Full_Version();"'
+
+  migration:
+    name: Database migration
+    needs: database
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      POSTGRES_DB: ${{ secrets.POSTGRES_DB }}
+      POSTGRES_USER: ${{ secrets.POSTGRES_USER }}
+      POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - uses: ./.github/actions/restore-db
+      - name: Apply migration
+        run: docker exec -i postgis sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < backend/scripts/migrations/001_create_service_areas.sql
+
+  backend:
+    name: Backend build and smoke test
+    needs: migration
     environment: production
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -23,59 +60,25 @@ jobs:
       REDIS_PORT: ${{ secrets.REDIS_PORT }}
       ENV: ${{ secrets.ENV }}
       ALLOWED_ORIGINS: ${{ secrets.ALLOWED_ORIGINS }}
-      NEXT_PUBLIC_API_BASE_URL: ${{ secrets.NEXT_PUBLIC_API_BASE_URL }}
     steps:
       - uses: actions/checkout@v4
         with:
           lfs: true
-
-      - name: Validate environment configuration
+      - name: Validate network configuration
         run: |
-          for name in POSTGRES_HOST POSTGRES_PORT POSTGRES_DB POSTGRES_USER POSTGRES_PASSWORD REDIS_HOST REDIS_PORT ENV NEXT_PUBLIC_API_BASE_URL; do
-            if [ -z "${!name}" ]; then
-              echo "Missing production environment secret: $name"
-              exit 1
-            fi
-          done
-          if [[ "$POSTGRES_HOST" != postgis || "$POSTGRES_PORT" != 5432 || "$REDIS_HOST" != redis || "$REDIS_PORT" != 6379 || "$NEXT_PUBLIC_API_BASE_URL" != http://backend:8000 ]]; then
-            echo 'CI requires the Docker network addresses documented in README.md.'
+          if [[ "$POSTGRES_HOST" != postgis || "$POSTGRES_PORT" != 5432 || "$REDIS_HOST" != redis || "$REDIS_PORT" != 6379 || -z "$ENV" ]]; then
+            echo 'Invalid or missing production environment secrets; see README.md for CI values.'
             exit 1
           fi
-          if [[ "$POSTGRES_DB" == postgres || "$POSTGRES_DB" == template0 || "$POSTGRES_DB" == template1 || "$POSTGRES_DB" == -* ]]; then
-            echo 'POSTGRES_DB must be a non-system database name.'
-            exit 1
-          fi
-
-      - name: Start PostGIS and Redis
-        run: |
-          docker network create devsohan
-          docker run -d --name postgis --network devsohan \
-            -e POSTGRES_USER -e POSTGRES_PASSWORD -e POSTGRES_DB \
-            postgis/postgis:16-3.4
-          docker run -d --name redis --network devsohan redis:7-alpine
-          for attempt in {1..60}; do
-            if docker exec postgis sh -c 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"'; then exit 0; fi
-            sleep 2
-          done
-          docker logs postgis
-          exit 1
-
-      - name: Restore database and apply migration
-        run: |
-          test -f backups/latest.dump
-          docker exec postgis sh -c 'dropdb -U "$POSTGRES_USER" -- "$POSTGRES_DB"'
-          docker exec postgis sh -c 'createdb -U "$POSTGRES_USER" -T template0 -- "$POSTGRES_DB"'
-          docker exec -i postgis sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --no-acl --exit-on-error' < backups/latest.dump
-          docker exec -i postgis sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
-            < backend/scripts/migrations/001_create_service_areas.sql
-
+      - uses: ./.github/actions/restore-db
+      - name: Apply migration
+        run: docker exec -i postgis sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < backend/scripts/migrations/001_create_service_areas.sql
       - name: Build and start backend
         run: |
           docker build -t habitrack-backend ./backend
           docker run -d --name backend --network devsohan -p 8100:8000 \
-            -e POSTGRES_HOST -e POSTGRES_PORT -e POSTGRES_DB \
-            -e POSTGRES_USER -e POSTGRES_PASSWORD -e REDIS_HOST -e REDIS_PORT \
-            -e ENV -e ALLOWED_ORIGINS \
+            -e POSTGRES_HOST -e POSTGRES_PORT -e POSTGRES_DB -e POSTGRES_USER \
+            -e POSTGRES_PASSWORD -e REDIS_HOST -e REDIS_PORT -e ENV -e ALLOWED_ORIGINS \
             habitrack-backend fastapi run main.py --host 0.0.0.0 --port 8000
           for attempt in {1..60}; do
             if curl --fail --silent http://localhost:8100/service-areas > /dev/null; then exit 0; fi
@@ -84,14 +87,51 @@ jobs:
           docker logs backend
           exit 1
 
-      - name: Check frontend
+  frontend-checks:
+    name: Frontend ${{ matrix.check }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [lint, typecheck, test]
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - run: npm install -g corepack && corepack enable
+      - run: pnpm install --frozen-lockfile
+      - name: Run check
+        env:
+          CHECK: ${{ matrix.check }}
         run: |
-          docker build --target development -t habitrack-frontend-check ./frontend
-          docker run --rm habitrack-frontend-check pnpm lint
-          docker run --rm habitrack-frontend-check pnpm test --passWithNoTests
+          case "$CHECK" in
+            lint) pnpm lint ;;
+            typecheck) pnpm exec tsc --noEmit ;;
+            test) pnpm exec vitest run --passWithNoTests ;;
+          esac
 
+  frontend:
+    name: Frontend build and smoke test
+    needs: [backend, frontend-checks]
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      NEXT_PUBLIC_API_BASE_URL: ${{ secrets.NEXT_PUBLIC_API_BASE_URL }}
+    steps:
+      - uses: actions/checkout@v4
       - name: Build and start frontend
         run: |
+          if [[ "$NEXT_PUBLIC_API_BASE_URL" != http://backend:8000 ]]; then
+            echo 'Invalid or missing NEXT_PUBLIC_API_BASE_URL environment secret.'
+            exit 1
+          fi
+          docker network create devsohan
           docker build -t habitrack-frontend ./frontend
           docker run -d --name frontend --network devsohan -p 3100:3000 \
             -e NEXT_PUBLIC_API_BASE_URL habitrack-frontend
@@ -101,10 +141,3 @@ jobs:
           done
           docker logs frontend
           exit 1
-
-      - name: Show container logs on failure
-        if: failure()
-        run: |
-          for container in postgis redis backend frontend; do
-            docker logs "$container" 2>&1 || true
-          done
