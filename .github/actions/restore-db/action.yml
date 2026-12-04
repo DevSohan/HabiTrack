@@ -24,7 +24,8 @@ runs:
           -e POSTGRES_USER -e POSTGRES_PASSWORD -e POSTGRES_DB postgis/postgis:16-3.4
         docker run -d --name redis --network devsohan redis:7-alpine
         for attempt in {1..60}; do
-          if docker exec postgis sh -c 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"'; then exit 0; fi
+          if docker logs postgis 2>&1 | grep -q 'PostgreSQL init process complete; ready for start up' && \
+             docker exec postgis sh -c 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"'; then exit 0; fi
           sleep 2
         done
         docker logs postgis

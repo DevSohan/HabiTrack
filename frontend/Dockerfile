@@ -3,7 +3,7 @@ FROM node:26-alpine AS dependencies
 WORKDIR /app
 RUN npm install -g corepack && corepack enable
 
-COPY package.json pnpm-lock.yaml ./
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 
 FROM dependencies AS development
