@@ -87,8 +87,30 @@ jobs:
           docker logs backend
           exit 1
 
+  frontend-dependencies:
+    name: Install frontend dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - name: Install dependencies
+        working-directory: frontend
+        run: |
+          npm install -g corepack && corepack enable
+          pnpm install --frozen-lockfile
+          tar -cf "$RUNNER_TEMP/frontend-dependencies.tar" node_modules
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dependencies
+          path: ${{ runner.temp }}/frontend-dependencies.tar
+          retention-days: 1
+
   frontend-checks:
     name: Frontend ${{ matrix.check }}
+    needs: frontend-dependencies
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -104,7 +126,11 @@ jobs:
         with:
           node-version: 26
       - run: npm install -g corepack && corepack enable
-      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          name: frontend-dependencies
+          path: ${{ runner.temp }}
+      - run: tar -xf "$RUNNER_TEMP/frontend-dependencies.tar"
       - name: Run check
         env:
           CHECK: ${{ matrix.check }}
@@ -117,7 +143,7 @@ jobs:
 
   frontend:
     name: Frontend build and smoke test
-    needs: [backend, frontend-checks]
+    needs: [backend, frontend-dependencies, frontend-checks]
     environment: production
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -125,6 +151,19 @@ jobs:
       NEXT_PUBLIC_API_BASE_URL: ${{ secrets.NEXT_PUBLIC_API_BASE_URL }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - uses: actions/download-artifact@v4
+        with:
+          name: frontend-dependencies
+          path: ${{ runner.temp }}
+      - name: Build frontend
+        working-directory: frontend
+        run: |
+          npm install -g corepack && corepack enable
+          tar -xf "$RUNNER_TEMP/frontend-dependencies.tar"
+          pnpm build
       - name: Build and start frontend
         run: |
           if [[ "$NEXT_PUBLIC_API_BASE_URL" != http://backend:8000 ]]; then
@@ -132,7 +171,7 @@ jobs:
             exit 1
           fi
           docker network create devsohan
-          docker build -t habitrack-frontend ./frontend
+          docker build -f frontend/Dockerfile.ci -t habitrack-frontend ./frontend
           docker run -d --name frontend --network devsohan -p 3100:3000 \
             -e NEXT_PUBLIC_API_BASE_URL habitrack-frontend
           for attempt in {1..60}; do

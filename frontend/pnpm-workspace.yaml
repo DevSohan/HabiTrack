@@ -1,3 +1,6 @@
 minimumReleaseAgeExclude:
   - baseline-browser-mapping@2.11.42
   - enhanced-resolve@5.27.2
+
+allowBuilds:
+  core-js: false
