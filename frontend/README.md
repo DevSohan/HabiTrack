@@ -1,36 +1,58 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# HabiTrack frontend
 
-## Getting Started
+This directory contains the Next.js user interface for HabiTrack. It provides responsive Leaflet maps and workflows for feature discovery, service-area creation, location scoring, and property suggestions.
 
-First, run the development server:
+## Frontend services
+
+- `/` — explore amenities and environmental features near an address.
+- `/service-area` — select and merge administrative boundaries and display saved service areas.
+- `/score` — calculate and visualize a location score.
+- `/suggestions` — rank and inspect candidate properties.
+- `/api/*` — server-side proxy routes that forward browser requests to FastAPI.
+
+The UI uses Next.js 15, React 19, TypeScript, Leaflet/React Leaflet, Base Web with Styletron, Tailwind CSS, and TanStack Query.
+
+## Start locally
+
+The FastAPI backend should be running at the URL configured by `NEXT_PUBLIC_API_BASE_URL`. When running the frontend directly, create its local environment file and install dependencies:
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
+cd frontend
+printf 'NEXT_PUBLIC_API_BASE_URL=http://localhost:8100\n' > .env.local
+pnpm install
 pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3000](http://localhost:3000).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Start with Docker
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+From the repository root, start the complete production stack:
 
-## Learn More
+```bash
+cp .env.example .env
+docker compose --profile production up --build
+```
 
-To learn more about Next.js, take a look at the following resources:
+The containerized frontend is available at [http://localhost:3100](http://localhost:3100). Its proxy routes communicate with FastAPI through the internal Compose hostname `backend:8000`.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Commands
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+```bash
+pnpm dev     # development server with hot reload
+pnpm lint    # Oxlint checks
+pnpm build   # optimized standalone production build
+pnpm start   # serve an existing production build
+```
 
-## Deploy on Vercel
+## Important directories
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+```text
+app/          Pages and API proxy routes
+components/   Maps, drawers, controls, and feature-specific UI
+hooks/        Shared query hooks
+lib/          API clients, themes, basemaps, and helpers
+types/        Shared TypeScript request and response types
+```
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+For database setup, backend startup, data requirements, and the complete API list, see the [repository README](../README.md).

@@ -7,7 +7,9 @@ router = APIRouter(prefix="/property", tags=["property"])
 
 
 @router.post("/recommendation", response_model=RecommendationResponse)
-async def property_recommendation(payload: RecommendationRequest):
+async def property_recommendation(
+    payload: RecommendationRequest,
+) -> RecommendationResponse:
     try:
         result = await recommend_property(payload)
     except ValueError as exc:

@@ -2,13 +2,14 @@
 
 import { useEffect, useState } from "react";
 import { Block } from "baseui/block";
+import { Button } from "baseui/button";
 import { Checkbox } from "baseui/checkbox";
 import { Input } from "baseui/input";
 import Skeleton from "baseui/skeleton/skeleton";
 import { LabelSmall, ParagraphSmall } from "baseui/typography";
 import { Slider } from "baseui/slider";
 import { useDebounce } from "@/hooks/useDebounce";
-import { Address, FeatureType } from "@/types";
+import { Address, FeatureType, RecommendationResponse } from "@/types";
 import { FEATURE_OPTIONS, FEATURE_LABELS } from "@/lib/featureOptions";
 
 interface SidebarProps {
@@ -20,6 +21,9 @@ interface SidebarProps {
   onRadiusChange: (radius: number) => void;
   resultCounts: Partial<Record<FeatureType, number>>;
   isLoading: boolean;
+  recommendation: RecommendationResponse | null;
+  isRecommendationLoading: boolean;
+  onCalculateRecommendation: () => void;
   className?: string;
 }
 
@@ -32,6 +36,9 @@ export default function Sidebar({
   onRadiusChange,
   resultCounts,
   isLoading,
+  recommendation,
+  isRecommendationLoading,
+  onCalculateRecommendation,
   className,
 }: SidebarProps) {
   const [localAddress, setLocalAddress] = useState<Address>(address);
@@ -195,6 +202,66 @@ export default function Sidebar({
                   </div>
                 ))}
           </div>
+        </Block>
+
+        <Block>
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <LabelSmall>Recommendation Score</LabelSmall>
+              <ParagraphSmall className="mt-1 text-slate-600">
+                Calculate an equal-weight recommendation score from the selected features.
+              </ParagraphSmall>
+            </div>
+          </div>
+          <div className="mt-3">
+            <Button
+              onClick={onCalculateRecommendation}
+              isLoading={isRecommendationLoading}
+              disabled={selectedFeatures.length === 0}
+            >
+              Calculate Recommendation
+            </Button>
+          </div>
+
+          {recommendation ? (
+            <div className="mt-4 rounded-[1.5rem] border border-black/5 bg-slate-50 p-4">
+              <div className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">
+                Total Score
+              </div>
+              <div className="mt-2 text-3xl font-semibold tracking-tight text-slate-950">
+                {recommendation.total_score} / 100
+              </div>
+              <div className="mt-3 h-3 overflow-hidden rounded-full bg-slate-200">
+                <div
+                  className="h-full bg-emerald-500"
+                  style={{
+                    width: `${Math.max(0, Math.min(100, recommendation.total_score))}%`,
+                  }}
+                />
+              </div>
+
+              <div className="mt-4 space-y-3">
+                {recommendation.breakdown.map((item) => (
+                  <div
+                    key={item.feature}
+                    className="rounded-2xl border border-black/5 bg-white px-4 py-3"
+                  >
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="text-sm font-medium text-slate-900">
+                        {FEATURE_LABELS[item.feature]}
+                      </div>
+                      <div className="text-sm font-semibold text-slate-900">
+                        {Math.round(item.raw_score * 100)}%
+                      </div>
+                    </div>
+                    <ParagraphSmall className="mt-1 text-slate-500">
+                      {item.count} nearby · weighted {item.weighted_score.toFixed(2)}
+                    </ParagraphSmall>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
         </Block>
       </Block>
     </aside>

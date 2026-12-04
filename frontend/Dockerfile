@@ -1,14 +1,20 @@
-FROM node:20-alpine AS builder
+FROM node:24-alpine AS dependencies
 
 WORKDIR /app
+RUN corepack enable
 
-COPY package*.json ./
-RUN npm ci
+COPY package.json pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile
 
+FROM dependencies AS development
 COPY . .
-RUN npm run build
+CMD ["pnpm", "dev"]
 
-FROM node:20-bookworm-slim AS runner
+FROM dependencies AS builder
+COPY . .
+RUN pnpm build
+
+FROM node:24-bookworm-slim AS runner
 
 WORKDIR /app
 

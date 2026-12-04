@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "baseui/button";
 import { Input } from "baseui/input";
-import { searchAdminAreas, mergeServiceArea, listServiceAreas } from "@/lib/adminAreaApi";
+import { searchAdminAreas, mergeServiceArea } from "@/lib/adminAreaApi";
 import { AdminArea, ServiceArea } from "@/types";
 
 interface AdminAreaDrawerProps {
@@ -12,28 +12,34 @@ interface AdminAreaDrawerProps {
   onAddArea: (area: AdminArea) => void;
   onRemoveArea: (id: number) => void;
   onMerged: (serviceArea: ServiceArea) => void;
+  savedAreas: ServiceArea[];
+  savedAreasLoading: boolean;
+  savedAreasError: boolean;
+  visibleSavedAreaIds: number[];
+  onSavedAreaVisibilityChange: (id: number, visible: boolean) => void;
+  openSection: "add" | "show" | null;
+  onOpenSectionChange: (section: "add" | "show" | null) => void;
   className?: string;
 }
-
-const ADMIN_LEVEL_OPTIONS = [
-  { value: "", label: "All levels" },
-  { value: "4", label: "State" },
-  { value: "6", label: "District" },
-  { value: "8", label: "Municipality" },
-];
 
 export default function AdminAreaDrawer({
   selectedAreas,
   onAddArea,
   onRemoveArea,
   onMerged,
+  savedAreas,
+  savedAreasLoading,
+  savedAreasError,
+  visibleSavedAreaIds,
+  onSavedAreaVisibilityChange,
+  openSection,
+  onOpenSectionChange,
   className,
 }: AdminAreaDrawerProps) {
   const [searchTerm, setSearchTerm] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
-  const [adminLevel, setAdminLevel] = useState<number | undefined>(undefined);
   const [serviceAreaName, setServiceAreaName] = useState("");
-  const [targetAdminLevel, setTargetAdminLevel] = useState<number | null>(null);
+  const queryClient = useQueryClient();
 
   useEffect(() => {
     const timeout = window.setTimeout(() => setDebouncedSearch(searchTerm.trim()), 400);
@@ -41,27 +47,17 @@ export default function AdminAreaDrawer({
   }, [searchTerm]);
 
   const searchQuery = useQuery({
-    queryKey: ["admin-area-search", debouncedSearch, adminLevel],
-    queryFn: () => searchAdminAreas(debouncedSearch, adminLevel),
+    queryKey: ["admin-area-search", debouncedSearch],
+    queryFn: () => searchAdminAreas(debouncedSearch),
     enabled: debouncedSearch.length > 0,
   });
 
-  const savedAreasQuery = useQuery({
-    queryKey: ["service-areas"],
-    queryFn: listServiceAreas,
-  });
-
   const mergeMutation = useMutation({
-    mutationFn: () =>
-      mergeServiceArea(
-        serviceAreaName.trim(),
-        targetAdminLevel,
-        selectedAreas.map((area) => area.id),
-      ),
+    mutationFn: () => mergeServiceArea(serviceAreaName.trim(), selectedAreas.map((area) => area.id)),
     onSuccess: (serviceArea) => {
       onMerged(serviceArea);
       setServiceAreaName("");
-      setTargetAdminLevel(null);
+      void queryClient.invalidateQueries({ queryKey: ["service-areas"] });
     },
   });
 
@@ -74,10 +70,24 @@ export default function AdminAreaDrawer({
         className ?? "",
       ].join(" ")}
     >
-      <div className="space-y-6">
-        <section>
+      <div className="space-y-3">
+        <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+          <button
+            type="button"
+            className="flex w-full items-center justify-between px-4 py-3 text-left font-semibold text-slate-900"
+            aria-expanded={openSection === "add"}
+            aria-controls="add-service-area-content"
+            onClick={() => onOpenSectionChange(openSection === "add" ? null : "add")}
+          >
+            <span>Add service area</span>
+            <span aria-hidden="true">{openSection === "add" ? "−" : "+"}</span>
+          </button>
+          {openSection === "add" && (
+          <div id="add-service-area-content" className="border-t border-slate-100 px-4 pb-4">
+          <div className="space-y-6 py-2">
+          <section>
           <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">
-            Search Admin Areas
+            Search Service Areas
           </p>
           <div className="mt-3 space-y-3">
             <Input
@@ -86,19 +96,6 @@ export default function AdminAreaDrawer({
               placeholder="Search Hamburg, Harburg, Altona..."
               clearOnEscape
             />
-            <select
-              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-sm text-slate-800"
-              value={adminLevel ?? ""}
-              onChange={(event) =>
-                setAdminLevel(event.target.value ? Number(event.target.value) : undefined)
-              }
-            >
-              {ADMIN_LEVEL_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
           </div>
 
           <div className="mt-4 space-y-2">
@@ -117,7 +114,9 @@ export default function AdminAreaDrawer({
                 >
                   <div>
                     <div className="text-sm font-semibold text-slate-900">{area.name}</div>
-                    <div className="text-xs text-slate-500">Admin level {area.admin_level}</div>
+                    {area.admin_level ? (
+                      <div className="text-xs text-slate-500">Admin level {area.admin_level}</div>
+                    ) : null}
                   </div>
                   <span className="text-xs font-medium text-slate-600">
                     {alreadySelected ? "Selected" : "Add"}
@@ -129,9 +128,9 @@ export default function AdminAreaDrawer({
               <p className="text-sm text-slate-500">No matching admin areas found.</p>
             )}
           </div>
-        </section>
+          </section>
 
-        <section>
+          <section>
           <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">
             Selected Areas
           </p>
@@ -150,9 +149,9 @@ export default function AdminAreaDrawer({
               </button>
             ))}
           </div>
-        </section>
+          </section>
 
-        <section>
+          <section>
           <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">
             Merge and Save
           </p>
@@ -163,18 +162,6 @@ export default function AdminAreaDrawer({
               placeholder="Service area name"
               clearOnEscape
             />
-            <select
-              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-sm text-slate-800"
-              value={targetAdminLevel ?? ""}
-              onChange={(event) =>
-                setTargetAdminLevel(event.target.value ? Number(event.target.value) : null)
-              }
-            >
-              <option value="">No target level</option>
-              <option value="4">State</option>
-              <option value="6">District</option>
-              <option value="8">Municipality</option>
-            </select>
             <Button
               isLoading={mergeMutation.isPending}
               onClick={() => mergeMutation.mutate()}
@@ -189,29 +176,57 @@ export default function AdminAreaDrawer({
               <p className="text-sm text-emerald-700">Service area saved successfully.</p>
             )}
           </div>
+          </section>
+          </div>
+          </div>
+          )}
         </section>
 
-        <section>
-          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">
-            Saved Service Areas
-          </p>
-          <div className="mt-3 space-y-2">
-            {savedAreasQuery.data?.map((area) => (
-              <div
+        <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+          <button
+            type="button"
+            className="flex w-full items-center justify-between px-4 py-3 text-left font-semibold text-slate-900"
+            aria-expanded={openSection === "show"}
+            aria-controls="show-service-areas-content"
+            onClick={() => onOpenSectionChange(openSection === "show" ? null : "show")}
+          >
+            <span>Show service areas</span>
+            <span aria-hidden="true">{openSection === "show" ? "−" : "+"}</span>
+          </button>
+          {openSection === "show" && (
+          <div id="show-service-areas-content" className="space-y-2 border-t border-slate-100 px-4 py-4">
+            {savedAreasLoading && (
+              <p className="text-sm text-slate-500">Loading saved service areas...</p>
+            )}
+            {savedAreas.map((area) => (
+              <label
                 key={area.id}
-                className="rounded-2xl border border-black/5 bg-slate-50 px-4 py-3"
+                className="flex cursor-pointer items-center gap-3 rounded-2xl border border-black/5 bg-slate-50 px-4 py-3"
               >
-                <div className="text-sm font-semibold text-slate-900">{area.name}</div>
-                <div className="text-xs text-slate-500">
-                  {area.source_ids.length} source areas
-                  {area.admin_level ? ` · level ${area.admin_level}` : ""}
+                <input
+                  type="checkbox"
+                  checked={visibleSavedAreaIds.includes(area.id)}
+                  onChange={(event) =>
+                    onSavedAreaVisibilityChange(area.id, event.target.checked)
+                  }
+                  className="h-4 w-4 shrink-0 accent-blue-600"
+                />
+                <div>
+                  <div className="text-sm font-semibold text-slate-900">{area.name}</div>
+                  <div className="text-xs text-slate-500">
+                    {area.source_ids.length} source areas
+                  </div>
                 </div>
-              </div>
+              </label>
             ))}
-            {!savedAreasQuery.isFetching && savedAreasQuery.data?.length === 0 && (
+            {!savedAreasLoading && savedAreas.length === 0 && (
               <p className="text-sm text-slate-500">No saved service areas yet.</p>
             )}
+            {savedAreasError && (
+              <p className="text-sm text-red-600">Loading saved service areas failed.</p>
+            )}
           </div>
+          )}
         </section>
       </div>
     </aside>

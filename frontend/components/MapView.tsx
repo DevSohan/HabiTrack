@@ -4,8 +4,9 @@ import { useEffect } from "react";
 import { Spinner } from "baseui/spinner";
 import { LatLngTuple, latLngBounds, PathOptions } from "leaflet";
 import type { Geometry, Position } from "geojson";
-import { MapContainer, Marker, Polygon as LPolygon, Popup, TileLayer, useMap } from "react-leaflet";
+import { MapContainer, Marker, Polygon as LPolygon, Popup, useMap } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
+import BasemapControl from "@/components/BasemapControl";
 import { FEATURE_COLORS } from "@/lib/featureColors";
 import { computeBounds } from "@/lib/computeBounds";
 import { getFeatureLabel } from "@/lib/getFeatureLabel";
@@ -74,10 +75,7 @@ export default function MapView({
   return (
     <div className="relative h-[calc(100vh-73px)] w-full overflow-hidden">
       <MapContainer center={[centerLat, centerLong]} zoom={13} className="h-full w-full">
-        <TileLayer
-          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-          attribution="&copy; OpenStreetMap contributors"
-        />
+        <BasemapControl />
 
         <FitMapToResponses responses={responses} />
 

@@ -1,73 +1,32 @@
 import asyncio
-import math
-from contextlib import closing
-
-from psycopg2.extras import RealDictCursor
-
-from db.connection import get_connection
 from models.recommendation_dto import (
     FeatureWeight,
     RecommendationBreakdown,
     RecommendationRequest,
     RecommendationResponse,
 )
+from services.score_engine import SUPPORTED_FEATURES, score_feature
+from services.score_metrics import query_feature_metrics_async
 from utils.geocode_address import geocode_address
 
-SUPPORTED_FEATURES = {
-    "green_spaces_dissolved",
-    "hospitals",
-    "kindergartens",
-    "educational_institutes",
-    "noise_levels",
-    "stations",
-    "restaurants",
-    "flood_risk_zones",
-    "shops",
-    "sports_activities",
-}
 
-
-def _normalize_count(count: int) -> float:
-    return count / (count + 3) if count >= 0 else 0.0
-
-
-def _compute_feature_score(metric: dict, feature: FeatureWeight) -> RecommendationBreakdown:
-    count = int(metric["count"] or 0)
-
-    if feature.name == "green_spaces_dissolved":
-        buffer_area = math.pi * (feature.search_radius ** 2)
-        area_ratio = 0.0 if buffer_area == 0 else min(float(metric["area_sum"] or 0.0) / buffer_area, 1.0)
-        raw_score = area_ratio
-    else:
-        raw_score = _normalize_count(count)
-        if feature.name == "noise_levels":
-            raw_score = 1 - raw_score
-
+def _compute_feature_score(metric, feature: FeatureWeight) -> RecommendationBreakdown:
+    score = score_feature(
+        feature.name,
+        metric.nearest_distance_m,
+        metric.nearby_count,
+        avg_noise_class=metric.avg_noise_class,
+        intersects_flood=metric.intersects_flood,
+    )
+    raw_score = score / 100.0
     weighted_score = raw_score * feature.weight
 
     return RecommendationBreakdown(
         feature=feature.name,
-        count=count,
+        count=metric.nearby_count,
         raw_score=round(raw_score, 4),
         weighted_score=round(weighted_score, 4),
     )
-
-
-def _query_feature_metric(point_wkt: str, feature: FeatureWeight) -> dict:
-    sql = f"""
-        SELECT
-            COUNT(*) AS count,
-            COALESCE(SUM(ST_Area(geometry::geography)), 0) AS area_sum
-        FROM {feature.name}
-        WHERE ST_DWithin(geometry::geography, ST_GeogFromText(%s), %s)
-    """
-
-    with closing(get_connection()) as conn:
-        with conn.cursor(cursor_factory=RealDictCursor) as cur:
-            cur.execute(sql, (point_wkt, feature.search_radius))
-            row = cur.fetchone()
-
-    return row or {"count": 0, "area_sum": 0.0}
 
 
 async def recommend_property(payload: RecommendationRequest) -> RecommendationResponse | None:
@@ -88,7 +47,10 @@ async def recommend_property(payload: RecommendationRequest) -> RecommendationRe
         raise ValueError(f"Unsupported features requested: {', '.join(invalid_features)}")
 
     metrics = await asyncio.gather(
-        *(asyncio.to_thread(_query_feature_metric, point_wkt, feature) for feature in payload.weights)
+        *(
+            query_feature_metrics_async(point_wkt, feature.name, feature.search_radius)
+            for feature in payload.weights
+        )
     )
 
     breakdown = [

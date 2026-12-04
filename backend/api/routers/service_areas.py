@@ -8,13 +8,9 @@ router = APIRouter(prefix="/service-areas", tags=["service-areas"])
 
 @router.post("/merge", response_model=ServiceAreaDTO)
 async def merge_service_area_route(payload: MergeServiceAreaRequest):
-    if not payload.ids:
-        raise HTTPException(status_code=422, detail="At least one admin area id is required.")
-
     try:
         return await merge_and_save(
             name=payload.name,
-            admin_level=payload.admin_level,
             ids=payload.ids,
         )
     except ValueError as exc:

@@ -55,3 +55,7 @@ a {
   font-weight: 600;
   line-height: 1.2;
 }
+/* Saved areas remain hoverable for tooltips without showing Leaflet's click focus box. */
+.saved-service-area:focus {
+  outline: none;
+}

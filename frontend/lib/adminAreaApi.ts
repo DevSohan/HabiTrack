@@ -1,10 +1,7 @@
 import { AdminArea, ServiceArea } from "@/types";
 
-export async function searchAdminAreas(q: string, adminLevel?: number): Promise<AdminArea[]> {
+export async function searchAdminAreas(q: string): Promise<AdminArea[]> {
   const params = new URLSearchParams({ q });
-  if (adminLevel) {
-    params.set("admin_level", String(adminLevel));
-  }
 
   const response = await fetch(`/api/admin-areas/search?${params.toString()}`, {
     headers: { Accept: "application/json" },
@@ -30,9 +27,22 @@ export async function getAdminArea(id: number): Promise<AdminArea> {
   return response.json();
 }
 
+export async function getAdjacentAreas(ids: number[]): Promise<AdminArea[]> {
+  const params = new URLSearchParams({ ids: ids.join(",") });
+  const response = await fetch(`/api/admin-areas/adjacent?${params.toString()}`, {
+    headers: { Accept: "application/json" },
+  });
+
+  if (!response.ok) {
+    throw new Error(`Adjacent area fetch failed: ${response.status}`);
+  }
+
+  const payload = await response.json();
+  return payload.results ?? [];
+}
+
 export async function mergeServiceArea(
   name: string,
-  adminLevel: number | null,
   ids: number[],
 ): Promise<ServiceArea> {
   const response = await fetch("/api/service-areas/merge", {
@@ -43,7 +53,6 @@ export async function mergeServiceArea(
     },
     body: JSON.stringify({
       name,
-      admin_level: adminLevel,
       ids,
     }),
   });

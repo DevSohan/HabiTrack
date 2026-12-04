@@ -1,11 +1,12 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Button, KIND as BUTTON_KIND } from "baseui/button";
 import { ANCHOR, Drawer } from "baseui/drawer";
 import MapErrorBoundary from "@/components/MapErrorBoundary";
-import { getAdminArea } from "@/lib/adminAreaApi";
+import { getAdminArea, getAdjacentAreas, listServiceAreas } from "@/lib/adminAreaApi";
 import { AdminArea, ServiceArea } from "@/types";
 
 const AdminAreaDrawer = dynamic(
@@ -19,9 +20,36 @@ const ServiceAreaMap = dynamic(
 
 export default function ServiceAreaPage() {
   const [selectedAreas, setSelectedAreas] = useState<AdminArea[]>([]);
-  const [lastMerged, setLastMerged] = useState<ServiceArea | null>(null);
+  const [savedArea, setSavedArea] = useState<ServiceArea | null>(null);
   const [isLoadingGeometry, setIsLoadingGeometry] = useState(false);
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
+  const [openSidebarSection, setOpenSidebarSection] = useState<"add" | "show" | null>("add");
+  const [visibleSavedAreaIds, setVisibleSavedAreaIds] = useState<number[]>([]);
+  const knownSavedAreaIds = useRef(new Set<number>());
+  const savedAreasQuery = useQuery({
+    queryKey: ["service-areas"],
+    queryFn: listServiceAreas,
+  });
+
+  useEffect(() => {
+    if (!savedAreasQuery.data) return;
+
+    const availableIds = new Set(savedAreasQuery.data.map((area) => area.id));
+    const newIds = savedAreasQuery.data
+      .map((area) => area.id)
+      .filter((id) => !knownSavedAreaIds.current.has(id));
+
+    setVisibleSavedAreaIds((current) => [
+      ...current.filter((id) => availableIds.has(id)),
+      ...newIds,
+    ]);
+    knownSavedAreaIds.current = availableIds;
+  }, [savedAreasQuery.data]);
+  const adjacentAreasQuery = useQuery({
+    queryKey: ["adjacent-areas", selectedAreas.map((area) => area.id).sort((a, b) => a - b).join(",")],
+    queryFn: () => getAdjacentAreas(selectedAreas.map((area) => area.id)),
+    enabled: selectedAreas.length > 0,
+  });
 
   useEffect(() => {
     const missingGeometry = selectedAreas.filter((area) => !area.geom);
@@ -68,7 +96,7 @@ export default function ServiceAreaPage() {
   };
 
   const handleMerged = (serviceArea: ServiceArea) => {
-    setLastMerged(serviceArea);
+    setSavedArea(serviceArea);
     setSelectedAreas([]);
   };
 
@@ -77,14 +105,23 @@ export default function ServiceAreaPage() {
       <div className="flex min-h-[calc(100vh-73px)] flex-col-reverse md:h-[calc(100vh-73px)] md:flex-row">
         <div className="relative flex-1">
           <MapErrorBoundary mapLabel="Service area map">
-            <ServiceAreaMap selectedAreas={selectedAreas} isLoading={isLoadingGeometry} />
+            <ServiceAreaMap
+              selectedAreas={selectedAreas}
+              adjacentAreas={adjacentAreasQuery.data ?? []}
+              savedArea={savedArea}
+              savedAreas={savedAreasQuery.data ?? []}
+              visibleSavedAreaIds={visibleSavedAreaIds}
+              showSavedAreas={openSidebarSection === "show"}
+              isLoading={isLoadingGeometry || adjacentAreasQuery.isFetching}
+              onAddArea={handleAddArea}
+              onRemoveArea={handleRemoveArea}
+            />
           </MapErrorBoundary>
-          {lastMerged && (
+          {savedArea && (
             <div className="absolute left-4 top-4 z-[500] rounded-2xl border border-black/5 bg-white/90 px-4 py-3 shadow-lg backdrop-blur">
-              <div className="text-sm font-semibold text-slate-900">{lastMerged.name} saved</div>
+              <div className="text-sm font-semibold text-slate-900">{savedArea.name} saved</div>
               <div className="text-xs text-slate-500">
-                {lastMerged.source_ids.length} source areas
-                {lastMerged.admin_level ? ` · level ${lastMerged.admin_level}` : ""}
+                {savedArea.source_ids.length} source areas
               </div>
             </div>
           )}
@@ -99,6 +136,17 @@ export default function ServiceAreaPage() {
           onAddArea={handleAddArea}
           onRemoveArea={handleRemoveArea}
           onMerged={handleMerged}
+          savedAreas={savedAreasQuery.data ?? []}
+          savedAreasLoading={savedAreasQuery.isFetching}
+          savedAreasError={savedAreasQuery.isError}
+          visibleSavedAreaIds={visibleSavedAreaIds}
+          onSavedAreaVisibilityChange={(id, visible) =>
+            setVisibleSavedAreaIds((current) =>
+              visible ? [...current, id] : current.filter((item) => item !== id),
+            )
+          }
+          openSection={openSidebarSection}
+          onOpenSectionChange={setOpenSidebarSection}
           className="hidden md:block"
         />
       </div>
@@ -135,6 +183,17 @@ export default function ServiceAreaPage() {
           onAddArea={handleAddArea}
           onRemoveArea={handleRemoveArea}
           onMerged={handleMerged}
+          savedAreas={savedAreasQuery.data ?? []}
+          savedAreasLoading={savedAreasQuery.isFetching}
+          savedAreasError={savedAreasQuery.isError}
+          visibleSavedAreaIds={visibleSavedAreaIds}
+          onSavedAreaVisibilityChange={(id, visible) =>
+            setVisibleSavedAreaIds((current) =>
+              visible ? [...current, id] : current.filter((item) => item !== id),
+            )
+          }
+          openSection={openSidebarSection}
+          onOpenSectionChange={setOpenSidebarSection}
           className="border-b-0 border-l-0 md:hidden"
         />
       </Drawer>

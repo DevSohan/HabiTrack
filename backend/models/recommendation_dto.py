@@ -1,20 +1,34 @@
-from typing import List
+from typing import List, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+
+RecommendationFeatureName = Literal[
+    "green_spaces_dissolved",
+    "hospitals",
+    "kindergartens",
+    "educational_institutes",
+    "noise_levels",
+    "stations",
+    "restaurants",
+    "flood_risk_zones",
+    "shops",
+    "sports_activities",
+]
 
 
 class FeatureWeight(BaseModel):
-    name: str
+    name: RecommendationFeatureName
     weight: float
-    search_radius: int
+    search_radius: int = Field(ge=1, le=50000)
 
 
 class RecommendationRequest(BaseModel):
-    street: str
-    house_number: str
-    zip_code: str
-    city: str
-    weights: List[FeatureWeight]
+    street: str = Field(min_length=1)
+    house_number: str = Field(min_length=1)
+    zip_code: str = Field(min_length=1)
+    city: str = Field(min_length=1)
+    weights: List[FeatureWeight] = Field(min_length=1)
 
 
 class RecommendationBreakdown(BaseModel):

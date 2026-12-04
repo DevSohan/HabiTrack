@@ -107,7 +107,7 @@ export type GeoJsonGeometry = Geometry;
 export interface AdminArea {
   id: number;
   name: string;
-  admin_level: number;
+  admin_level?: number;
   geom?: GeoJsonGeometry;
 }
 
@@ -116,8 +116,58 @@ export interface ServiceArea {
   name: string;
   admin_level?: number;
   source_ids: number[];
+  source_names: string[];
   geom?: GeoJsonGeometry;
   created_at: string;
+}
+
+export interface ScoreFeatureRequest {
+  name: FeatureType;
+  search_radius: number;
+}
+
+export interface FeatureScoreResult {
+  name: FeatureType;
+  score: number;
+  nearby_count: number;
+  nearest_distance_m: number | null;
+  weight: number;
+}
+
+export interface ScoreResponse {
+  address: string;
+  integration_score: number;
+  feature_scores: FeatureScoreResult[];
+  lat: number;
+  long: number;
+}
+
+export interface PropertyScoreResult {
+  gml_id: string;
+  property_type: string;
+  lat: number;
+  lon: number;
+  integration_score: number;
+  feature_scores: FeatureScoreResult[];
+  tier: "recommended" | "optional";
+}
+
+export interface SuggestionsResponse {
+  recommended: PropertyScoreResult[];
+  optional: PropertyScoreResult[];
+}
+
+export interface RecommendationBreakdown {
+  feature: FeatureType;
+  count: number;
+  raw_score: number;
+  weighted_score: number;
+}
+
+export interface RecommendationResponse {
+  address: string;
+  total_score: number;
+  breakdown: RecommendationBreakdown[];
 }
 
 export interface City {

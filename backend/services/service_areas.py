@@ -7,20 +7,46 @@ from psycopg2.extras import RealDictCursor
 from db.connection import get_connection
 from models.admin_area_dto import ServiceAreaDTO
 
+GAP_CLOSING_TOLERANCE_METERS = 2.0
 
-async def merge_and_save(name: str, admin_level: Optional[int], ids: list[int]) -> ServiceAreaDTO:
+
+async def merge_and_save(name: str, ids: list[int]) -> ServiceAreaDTO:
     def _query() -> ServiceAreaDTO:
         sql = """
-            INSERT INTO service_areas (name, admin_level, source_ids, geom)
-            SELECT %s, %s, %s::int[], ST_Multi(ST_Union(geom))
-            FROM admin_boundaries
-            WHERE id = ANY(%s::int[])
+            WITH merged AS (
+                SELECT ST_Union(geom) AS geom
+                FROM admin_boundaries
+                WHERE id = ANY(%s::int[])
+            ),
+            gap_closed AS (
+                SELECT
+                    ST_Buffer(
+                        ST_Buffer(geom::geography, %s)::geography,
+                        -%s
+                    )::geometry AS geom
+                FROM merged
+            )
+            INSERT INTO service_areas (name, source_ids, geom)
+            SELECT
+                %s,
+                %s::int[],
+                ST_Multi(ST_CollectionExtract(ST_MakeValid(geom), 3))
+            FROM gap_closed
             RETURNING id, name, admin_level, source_ids, created_at
         """
 
         with closing(get_connection()) as conn:
             with conn.cursor(cursor_factory=RealDictCursor) as cur:
-                cur.execute(sql, (name, admin_level, ids, ids))
+                cur.execute(
+                    sql,
+                    (
+                        ids,
+                        GAP_CLOSING_TOLERANCE_METERS,
+                        GAP_CLOSING_TOLERANCE_METERS,
+                        name,
+                        ids,
+                    ),
+                )
                 row = cur.fetchone()
                 conn.commit()
 
@@ -35,9 +61,23 @@ async def merge_and_save(name: str, admin_level: Optional[int], ids: list[int]) 
 async def list_service_areas() -> list[ServiceAreaDTO]:
     def _query() -> list[ServiceAreaDTO]:
         sql = """
-            SELECT id, name, admin_level, source_ids, created_at
-            FROM service_areas
-            ORDER BY created_at DESC
+            SELECT
+                sa.id,
+                sa.name,
+                sa.admin_level,
+                sa.source_ids,
+                ST_AsGeoJSON(ST_SimplifyPreserveTopology(sa.geom, 0.001))::json AS geom,
+                COALESCE(
+                    (
+                        SELECT array_agg(b.name ORDER BY array_position(sa.source_ids, b.id))
+                        FROM admin_boundaries b
+                        WHERE b.id = ANY(sa.source_ids)
+                    ),
+                    ARRAY[]::text[]
+                ) AS source_names,
+                sa.created_at
+            FROM service_areas sa
+            ORDER BY sa.created_at DESC
         """
 
         with closing(get_connection()) as conn:
@@ -54,14 +94,22 @@ async def get_service_area(area_id: int) -> Optional[ServiceAreaDTO]:
     def _query() -> Optional[ServiceAreaDTO]:
         sql = """
             SELECT
-                id,
-                name,
-                admin_level,
-                source_ids,
-                ST_AsGeoJSON(geom)::json AS geom,
-                created_at
-            FROM service_areas
-            WHERE id = %s
+                sa.id,
+                sa.name,
+                sa.admin_level,
+                sa.source_ids,
+                ST_AsGeoJSON(ST_SimplifyPreserveTopology(sa.geom, 0.001))::json AS geom,
+                COALESCE(
+                    (
+                        SELECT array_agg(b.name ORDER BY array_position(sa.source_ids, b.id))
+                        FROM admin_boundaries b
+                        WHERE b.id = ANY(sa.source_ids)
+                    ),
+                    ARRAY[]::text[]
+                ) AS source_names,
+                sa.created_at
+            FROM service_areas sa
+            WHERE sa.id = %s
         """
 
         with closing(get_connection()) as conn:

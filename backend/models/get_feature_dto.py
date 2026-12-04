@@ -15,7 +15,7 @@ Table in postgres:
 - flood_risk_zones ✅
 - properties
 - shops ✅
-- sports_activities ✅
+- sports_activities ✅ (`typ` and `traegergruppe` confirmed)
 """
 
 class GreenSpaceDTO(BaseModel):
@@ -95,4 +95,3 @@ class FeatureResultResponse(BaseModel):
     lat: float
     long: float
     results: List[FeatureResultResponseList]
-

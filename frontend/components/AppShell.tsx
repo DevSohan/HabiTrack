@@ -6,7 +6,8 @@ import { usePathname } from "next/navigation";
 const NAV_ITEMS = [
   { href: "/", label: "Feature Discovery" },
   { href: "/service-area", label: "Service Area" },
-  { href: "/city-map", label: "City Map" },
+  { href: "/score", label: "Score" },
+  { href: "/suggestions", label: "Suggestions" },
 ];
 
 function isActive(pathname: string, href: string) {

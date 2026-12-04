@@ -1,0 +1,110 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  application:
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      POSTGRES_HOST: ${{ secrets.POSTGRES_HOST }}
+      POSTGRES_PORT: ${{ secrets.POSTGRES_PORT }}
+      POSTGRES_DB: ${{ secrets.POSTGRES_DB }}
+      POSTGRES_USER: ${{ secrets.POSTGRES_USER }}
+      POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+      REDIS_HOST: ${{ secrets.REDIS_HOST }}
+      REDIS_PORT: ${{ secrets.REDIS_PORT }}
+      ENV: ${{ secrets.ENV }}
+      ALLOWED_ORIGINS: ${{ secrets.ALLOWED_ORIGINS }}
+      NEXT_PUBLIC_API_BASE_URL: ${{ secrets.NEXT_PUBLIC_API_BASE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: Validate environment configuration
+        run: |
+          for name in POSTGRES_HOST POSTGRES_PORT POSTGRES_DB POSTGRES_USER POSTGRES_PASSWORD REDIS_HOST REDIS_PORT ENV NEXT_PUBLIC_API_BASE_URL; do
+            if [ -z "${!name}" ]; then
+              echo "Missing production environment secret: $name"
+              exit 1
+            fi
+          done
+          if [[ "$POSTGRES_HOST" != postgis || "$POSTGRES_PORT" != 5432 || "$REDIS_HOST" != redis || "$REDIS_PORT" != 6379 || "$NEXT_PUBLIC_API_BASE_URL" != http://backend:8000 ]]; then
+            echo 'CI requires the Docker network addresses documented in README.md.'
+            exit 1
+          fi
+          if [[ "$POSTGRES_DB" == postgres || "$POSTGRES_DB" == template0 || "$POSTGRES_DB" == template1 || "$POSTGRES_DB" == -* ]]; then
+            echo 'POSTGRES_DB must be a non-system database name.'
+            exit 1
+          fi
+
+      - name: Start PostGIS and Redis
+        run: |
+          docker network create devsohan
+          docker run -d --name postgis --network devsohan \
+            -e POSTGRES_USER -e POSTGRES_PASSWORD -e POSTGRES_DB \
+            postgis/postgis:16-3.4
+          docker run -d --name redis --network devsohan redis:7-alpine
+          for attempt in {1..60}; do
+            if docker exec postgis sh -c 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"'; then exit 0; fi
+            sleep 2
+          done
+          docker logs postgis
+          exit 1
+
+      - name: Restore database and apply migration
+        run: |
+          test -f backups/latest.dump
+          docker exec postgis sh -c 'dropdb -U "$POSTGRES_USER" -- "$POSTGRES_DB"'
+          docker exec postgis sh -c 'createdb -U "$POSTGRES_USER" -T template0 -- "$POSTGRES_DB"'
+          docker exec -i postgis sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --no-acl --exit-on-error' < backups/latest.dump
+          docker exec -i postgis sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
+            < backend/scripts/migrations/001_create_service_areas.sql
+
+      - name: Build and start backend
+        run: |
+          docker build -t habitrack-backend ./backend
+          docker run -d --name backend --network devsohan -p 8100:8000 \
+            -e POSTGRES_HOST -e POSTGRES_PORT -e POSTGRES_DB \
+            -e POSTGRES_USER -e POSTGRES_PASSWORD -e REDIS_HOST -e REDIS_PORT \
+            -e ENV -e ALLOWED_ORIGINS \
+            habitrack-backend fastapi run main.py --host 0.0.0.0 --port 8000
+          for attempt in {1..60}; do
+            if curl --fail --silent http://localhost:8100/service-areas > /dev/null; then exit 0; fi
+            sleep 2
+          done
+          docker logs backend
+          exit 1
+
+      - name: Check frontend
+        run: |
+          docker build --target development -t habitrack-frontend-check ./frontend
+          docker run --rm habitrack-frontend-check pnpm lint
+          docker run --rm habitrack-frontend-check pnpm test --passWithNoTests
+
+      - name: Build and start frontend
+        run: |
+          docker build -t habitrack-frontend ./frontend
+          docker run -d --name frontend --network devsohan -p 3100:3000 \
+            -e NEXT_PUBLIC_API_BASE_URL habitrack-frontend
+          for attempt in {1..60}; do
+            if curl --fail --silent http://localhost:3100/ > /dev/null; then exit 0; fi
+            sleep 2
+          done
+          docker logs frontend
+          exit 1
+
+      - name: Show container logs on failure
+        if: failure()
+        run: |
+          for container in postgis redis backend frontend; do
+            docker logs "$container" 2>&1 || true
+          done

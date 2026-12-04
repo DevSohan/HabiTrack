@@ -8,7 +8,7 @@ from db.connection import get_connection
 from models.admin_area_dto import AdminAreaDTO
 
 
-async def search_admin_areas(q: str, admin_level: Optional[int] = None) -> list[AdminAreaDTO]:
+async def search_admin_areas(q: str) -> list[AdminAreaDTO]:
     def _query() -> list[AdminAreaDTO]:
         if not q.strip():
             return []
@@ -19,16 +19,40 @@ async def search_admin_areas(q: str, admin_level: Optional[int] = None) -> list[
             WHERE name ILIKE %s
         """
         params: list[object] = [f"%{q.strip()}%"]
-
-        if admin_level is not None:
-            sql += " AND admin_level = %s"
-            params.append(admin_level)
-
         sql += " ORDER BY name LIMIT 50"
 
         with closing(get_connection()) as conn:
             with conn.cursor(cursor_factory=RealDictCursor) as cur:
                 cur.execute(sql, tuple(params))
+                rows = cur.fetchall()
+
+        return [AdminAreaDTO(**row) for row in rows]
+
+    return await asyncio.to_thread(_query)
+
+
+async def get_adjacent_areas(ids: list[int]) -> list[AdminAreaDTO]:
+    def _query() -> list[AdminAreaDTO]:
+        sql = """
+            SELECT
+                b.id,
+                b.name,
+                b.admin_level,
+                ST_AsGeoJSON(ST_SimplifyPreserveTopology(b.geom, 0.001))::json AS geom
+            FROM admin_boundaries b,
+                 (
+                     SELECT ST_Buffer(ST_Union(geom)::geography, 1000)::geometry AS buf
+                     FROM admin_boundaries
+                     WHERE id = ANY(%s::int[])
+                 ) AS selection
+            WHERE ST_Intersects(b.geom, selection.buf)
+              AND NOT (b.id = ANY(%s::int[]))
+            ORDER BY b.name
+        """
+
+        with closing(get_connection()) as conn:
+            with conn.cursor(cursor_factory=RealDictCursor) as cur:
+                cur.execute(sql, (ids, ids))
                 rows = cur.fetchall()
 
         return [AdminAreaDTO(**row) for row in rows]

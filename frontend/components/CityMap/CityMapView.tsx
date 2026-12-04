@@ -3,8 +3,9 @@
 import { useEffect, useMemo } from "react";
 import { Spinner } from "baseui/spinner";
 import { divIcon, latLngBounds } from "leaflet";
-import { MapContainer, Marker, Popup, TileLayer, useMap } from "react-leaflet";
+import { MapContainer, Marker, Popup, useMap } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
+import BasemapControl from "@/components/BasemapControl";
 import { buildColorScale } from "@/lib/colorScale";
 import { CityDataPoint } from "@/types";
 import { DisplayMode } from "@/components/CityMap/ColumnSelector";
@@ -49,10 +50,7 @@ export default function CityMapView({
   return (
     <div className="relative h-[calc(100vh-73px)] w-full">
       <MapContainer center={[51.1657, 10.4515]} zoom={6} className="h-full w-full">
-        <TileLayer
-          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-          attribution="&copy; OpenStreetMap contributors"
-        />
+        <BasemapControl />
         <FitMapToCities points={data} />
 
         {data.map((point) => {
