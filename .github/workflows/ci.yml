@@ -180,3 +180,147 @@ jobs:
           done
           docker logs frontend
           exit 1
+
+  images:
+    name: Publish deployment images
+    needs: [database, migration, backend, frontend-checks, frontend]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set image names
+        id: image
+        env:
+          REPOSITORY: ${{ github.repository }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          echo "backend=ghcr.io/${REPOSITORY,,}/backend:${COMMIT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "frontend=ghcr.io/${REPOSITORY,,}/frontend:${COMMIT_SHA}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and publish backend
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.image.outputs.backend }}
+      - name: Build and publish frontend
+        uses: docker/build-push-action@v6
+        with:
+          context: ./frontend
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.image.outputs.frontend }}
+      - name: Smoke test published images
+        env:
+          BACKEND_IMAGE: ${{ steps.image.outputs.backend }}
+          FRONTEND_IMAGE: ${{ steps.image.outputs.frontend }}
+        run: |
+          docker pull "$BACKEND_IMAGE"
+          docker pull "$FRONTEND_IMAGE"
+          docker run -d --name image-backend -p 127.0.0.1:18100:8000 "$BACKEND_IMAGE" fastapi run main.py --host 0.0.0.0 --port 8000
+          docker run -d --name image-frontend -p 127.0.0.1:13100:3000 "$FRONTEND_IMAGE"
+          trap 'docker rm -f image-backend image-frontend >/dev/null 2>&1 || true' EXIT
+          for attempt in {1..60}; do
+            if curl -fsS http://127.0.0.1:18100/openapi.json >/dev/null && curl -fsS http://127.0.0.1:13100/ >/dev/null; then exit 0; fi
+            sleep 2
+          done
+          docker logs image-backend
+          docker logs image-frontend
+          exit 1
+      - name: Package deployment artifact
+        env:
+          BACKEND_IMAGE: ${{ steps.image.outputs.backend }}
+          FRONTEND_IMAGE: ${{ steps.image.outputs.frontend }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/habitrack-release"
+          printf '%s\n' "$BACKEND_IMAGE" > "$RUNNER_TEMP/habitrack-release/backend-image.txt"
+          printf '%s\n' "$FRONTEND_IMAGE" > "$RUNNER_TEMP/habitrack-release/frontend-image.txt"
+          cp docker-compose.production.yml "$RUNNER_TEMP/habitrack-release/compose.yaml"
+          cp scripts/deploy-vps.sh "$RUNNER_TEMP/habitrack-release/deploy.sh"
+          cp backend/scripts/migrations/001_create_service_areas.sql "$RUNNER_TEMP/habitrack-release/migration.sql"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: habitrack-release
+          path: ${{ runner.temp }}/habitrack-release/
+          if-no-files-found: error
+          retention-days: 7
+
+  deploy:
+    name: Deploy to VPS
+    needs: images
+    if: github.ref == 'refs/heads/main'
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    concurrency:
+      group: habitrack-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: habitrack-release
+          path: release
+      - name: Validate release images
+        env:
+          REPOSITORY: ${{ github.repository }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          backend=$(cat release/backend-image.txt)
+          frontend=$(cat release/frontend-image.txt)
+          [[ "$backend" == "ghcr.io/${REPOSITORY,,}/backend:${COMMIT_SHA}" && "$frontend" == "ghcr.io/${REPOSITORY,,}/frontend:${COMMIT_SHA}" ]]
+          printf 'BACKEND_IMAGE=%s\nFRONTEND_IMAGE=%s\n' "$backend" "$frontend" >> "$GITHUB_ENV"
+      - name: Configure SSH
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" | tr -d '\r' > ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/id_ed25519 ~/.ssh/known_hosts
+          test -s ~/.ssh/known_hosts
+          ssh-keygen -y -P '' -f ~/.ssh/id_ed25519 > /dev/null 2>&1 || { echo 'VPS_SSH_KEY must be an unencrypted OpenSSH private key.' >&2; exit 1; }
+      - name: Prepare production environment
+        env:
+          POSTGRES_DB: ${{ secrets.POSTGRES_DB }}
+          POSTGRES_USER: ${{ secrets.POSTGRES_USER }}
+          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+          ALLOWED_ORIGINS: ${{ secrets.ALLOWED_ORIGINS }}
+        run: |
+          umask 077
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          values = {key: os.environ[key] for key in ('POSTGRES_DB', 'POSTGRES_USER', 'POSTGRES_PASSWORD', 'ALLOWED_ORIGINS')}
+          values.update(ENV='production', NEXT_PUBLIC_API_BASE_URL='http://backend:8000')
+          for key, value in values.items():
+              if not value or '\n' in value or '\r' in value:
+                  raise SystemExit(f'{key} is missing or contains a newline')
+          Path('release/habitrack.env').write_text(''.join(f"{key}='" + value.replace('\\', '\\\\').replace("'", "\\'") + "'\n" for key, value in values.items()))
+          PY
+      - name: Deploy on VPS
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_PORT: ${{ vars.VPS_SSH_PORT || '22' }}
+        run: |
+          set -euo pipefail
+          [[ "$VPS_HOST" =~ ^[a-zA-Z0-9._:-]+$ && "$VPS_USER" =~ ^[a-z_][a-z0-9_-]*$ && "$VPS_SSH_PORT" =~ ^[0-9]+$ ]]
+          test -s backups/latest.dump
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -p "$VPS_SSH_PORT" "$VPS_USER@$VPS_HOST" 'umask 077; mkdir -p ~/habitrack'
+          scp -o BatchMode=yes -o StrictHostKeyChecking=yes -P "$VPS_SSH_PORT" release/compose.yaml release/deploy.sh release/migration.sql release/habitrack.env backups/latest.dump "$VPS_USER@$VPS_HOST:habitrack/"
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -p "$VPS_SSH_PORT" "$VPS_USER@$VPS_HOST" "cd ~/habitrack && chmod 600 habitrack.env && mv habitrack.env .env && bash deploy.sh '$BACKEND_IMAGE' '$FRONTEND_IMAGE'"

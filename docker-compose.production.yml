@@ -1,0 +1,58 @@
+services:
+  postgis:
+    image: postgis/postgis:16-3.4
+    env_file: .env
+    volumes:
+      - postgis_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+
+  backend:
+    image: ${HABITRACK_BACKEND_IMAGE:?Set HABITRACK_BACKEND_IMAGE}
+    command: fastapi run main.py --host 0.0.0.0 --port 8000
+    env_file: .env
+    environment:
+      POSTGRES_HOST: postgis
+      POSTGRES_PORT: 5432
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+    depends_on:
+      postgis:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    networks:
+      default:
+      devsohan:
+        aliases: [habitrack-backend]
+    restart: unless-stopped
+
+  habitrack-frontend:
+    image: ${HABITRACK_FRONTEND_IMAGE:?Set HABITRACK_FRONTEND_IMAGE}
+    env_file: .env
+    environment:
+      NEXT_PUBLIC_API_BASE_URL: http://backend:8000
+    depends_on:
+      - backend
+    networks:
+      default:
+      devsohan:
+        aliases: [habitrack-frontend]
+    restart: unless-stopped
+
+networks:
+  devsohan:
+    external: true
+
+volumes:
+  postgis_data:
+    name: habitrack_postgis_data

@@ -20,7 +20,7 @@ services:
   backend:
     build:
       context: ./backend
-    container_name: backend
+    container_name: habitrack-backend
     command: fastapi dev main.py --host 0.0.0.0 --port 8000
     volumes:
       - ./backend:/app
@@ -36,12 +36,17 @@ services:
     depends_on:
       - postgis
       - redis
+    networks:
+      default:
+      devsohan:
+        aliases:
+          - habitrack-backend
 
-  frontend:
+  habitrack-frontend:
     build:
       context: ./frontend
       target: development
-    container_name: frontend
+    container_name: habitrack-frontend
     profiles: ["dev"]
     command: pnpm dev
     env_file:
@@ -55,11 +60,16 @@ services:
       - "3100:3000"
     depends_on:
       - backend
+    networks:
+      default:
+      devsohan:
+        aliases:
+          - habitrack-frontend
 
-  frontend-prod:
+  habitrack-frontend-prod:
     build:
       context: ./frontend
-    container_name: frontend-prod
+    container_name: habitrack-frontend-prod
     profiles: ["production"]
     env_file:
       - .env
@@ -69,6 +79,15 @@ services:
       - "3100:3000"
     depends_on:
       - backend
+    networks:
+      default:
+      devsohan:
+        aliases:
+          - habitrack-frontend
+
+networks:
+  devsohan:
+    external: true
 
 volumes:
   postgis_data:
