@@ -109,14 +109,10 @@ jobs:
           retention-days: 1
 
   frontend-checks:
-    name: Frontend ${{ matrix.check }}
+    name: Frontend checks
     needs: frontend-dependencies
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        check: [lint, typecheck, test]
     defaults:
       run:
         working-directory: frontend
@@ -131,15 +127,12 @@ jobs:
           name: frontend-dependencies
           path: ${{ runner.temp }}
       - run: tar -xf "$RUNNER_TEMP/frontend-dependencies.tar"
-      - name: Run check
-        env:
-          CHECK: ${{ matrix.check }}
-        run: |
-          case "$CHECK" in
-            lint) pnpm lint ;;
-            typecheck) pnpm exec tsc --noEmit ;;
-            test) pnpm exec vitest run --passWithNoTests ;;
-          esac
+      - name: Lint
+        run: pnpm lint
+      - name: TypeScript check
+        run: pnpm exec tsc --noEmit
+      - name: Test
+        run: pnpm exec vitest run --passWithNoTests
 
   frontend:
     name: Frontend build and smoke test
@@ -181,9 +174,20 @@ jobs:
           docker logs frontend
           exit 1
 
-  images:
-    name: Publish deployment images
-    needs: [database, migration, backend, frontend-checks, frontend]
+  database-image:
+    name: Verify database image
+    needs: [database, migration]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Pull PostGIS image
+        run: docker pull postgis/postgis:16-3.4
+      - name: Check PostgreSQL version
+        run: docker run --rm --entrypoint postgres postgis/postgis:16-3.4 --version
+
+  backend-image:
+    name: Publish backend image
+    needs: backend
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -192,14 +196,12 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v4
-      - name: Set image names
+      - name: Set image name
         id: image
         env:
           REPOSITORY: ${{ github.repository }}
           COMMIT_SHA: ${{ github.sha }}
-        run: |
-          echo "backend=ghcr.io/${REPOSITORY,,}/backend:${COMMIT_SHA}" >> "$GITHUB_OUTPUT"
-          echo "frontend=ghcr.io/${REPOSITORY,,}/frontend:${COMMIT_SHA}" >> "$GITHUB_OUTPUT"
+        run: echo "name=ghcr.io/${REPOSITORY,,}/backend:${COMMIT_SHA}" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
@@ -213,39 +215,81 @@ jobs:
           context: ./backend
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: ${{ steps.image.outputs.backend }}
+          tags: ${{ steps.image.outputs.name }}
+      - name: Smoke test published backend
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}
+        run: |
+          docker pull "$IMAGE"
+          docker run -d --name image-backend -p 127.0.0.1:18100:8000 "$IMAGE" fastapi run main.py --host 0.0.0.0 --port 8000
+          trap 'docker rm -f image-backend >/dev/null 2>&1 || true' EXIT
+          for attempt in {1..60}; do
+            if curl -fsS http://127.0.0.1:18100/openapi.json >/dev/null; then exit 0; fi
+            sleep 2
+          done
+          docker logs image-backend
+          exit 1
+
+  frontend-image:
+    name: Publish frontend image
+    needs: [frontend-checks, frontend]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set image name
+        id: image
+        env:
+          REPOSITORY: ${{ github.repository }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: echo "name=ghcr.io/${REPOSITORY,,}/frontend:${COMMIT_SHA}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       - name: Build and publish frontend
         uses: docker/build-push-action@v6
         with:
           context: ./frontend
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: ${{ steps.image.outputs.frontend }}
-      - name: Smoke test published images
+          tags: ${{ steps.image.outputs.name }}
+      - name: Smoke test published frontend
         env:
-          BACKEND_IMAGE: ${{ steps.image.outputs.backend }}
-          FRONTEND_IMAGE: ${{ steps.image.outputs.frontend }}
+          IMAGE: ${{ steps.image.outputs.name }}
         run: |
-          docker pull "$BACKEND_IMAGE"
-          docker pull "$FRONTEND_IMAGE"
-          docker run -d --name image-backend -p 127.0.0.1:18100:8000 "$BACKEND_IMAGE" fastapi run main.py --host 0.0.0.0 --port 8000
-          docker run -d --name image-frontend -p 127.0.0.1:13100:3000 "$FRONTEND_IMAGE"
-          trap 'docker rm -f image-backend image-frontend >/dev/null 2>&1 || true' EXIT
+          docker pull "$IMAGE"
+          docker run -d --name image-frontend -p 127.0.0.1:13100:3000 "$IMAGE"
+          trap 'docker rm -f image-frontend >/dev/null 2>&1 || true' EXIT
           for attempt in {1..60}; do
-            if curl -fsS http://127.0.0.1:18100/openapi.json >/dev/null && curl -fsS http://127.0.0.1:13100/ >/dev/null; then exit 0; fi
+            if curl -fsS http://127.0.0.1:13100/ >/dev/null; then exit 0; fi
             sleep 2
           done
-          docker logs image-backend
           docker logs image-frontend
           exit 1
+
+  release:
+    name: Package deployment release
+    needs: [database-image, backend-image, frontend-image]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
       - name: Package deployment artifact
         env:
-          BACKEND_IMAGE: ${{ steps.image.outputs.backend }}
-          FRONTEND_IMAGE: ${{ steps.image.outputs.frontend }}
+          REPOSITORY: ${{ github.repository }}
+          COMMIT_SHA: ${{ github.sha }}
         run: |
           mkdir -p "$RUNNER_TEMP/habitrack-release"
-          printf '%s\n' "$BACKEND_IMAGE" > "$RUNNER_TEMP/habitrack-release/backend-image.txt"
-          printf '%s\n' "$FRONTEND_IMAGE" > "$RUNNER_TEMP/habitrack-release/frontend-image.txt"
+          printf '%s\n' "ghcr.io/${REPOSITORY,,}/backend:${COMMIT_SHA}" > "$RUNNER_TEMP/habitrack-release/backend-image.txt"
+          printf '%s\n' "ghcr.io/${REPOSITORY,,}/frontend:${COMMIT_SHA}" > "$RUNNER_TEMP/habitrack-release/frontend-image.txt"
           cp docker-compose.production.yml "$RUNNER_TEMP/habitrack-release/compose.yaml"
           cp scripts/deploy-vps.sh "$RUNNER_TEMP/habitrack-release/deploy.sh"
           cp backend/scripts/migrations/001_create_service_areas.sql "$RUNNER_TEMP/habitrack-release/migration.sql"
@@ -258,7 +302,7 @@ jobs:
 
   deploy:
     name: Deploy to VPS
-    needs: images
+    needs: release
     if: github.ref == 'refs/heads/main'
     environment: production
     runs-on: ubuntu-latest
